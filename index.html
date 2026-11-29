@@ -37,7 +37,7 @@ canvas{width:100%;display:block}
 <div class="card"><small>Power</small><b id="pwr">--</b></div>
 </div>
 <div class="card speed" style="margin-top:8px"><b id="spd">0</b> <span id="unit" onclick="toggleUnit()">km/h ⇄</span><br><small style="color:var(--mut)" id="gps">GPS starting…</small></div>
-<div id="msg"></div>
+<div id="msg"></div><pre id="log" style="font-size:11px;color:var(--mut);white-space:pre-wrap;max-height:180px;overflow:auto;margin:6px 0"></pre>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -47,11 +47,13 @@ window.onerror=(m)=>{$('msg').textContent='Error: '+m};
 try{}catch(e){}
 const SVC='0000fff0-0000-1000-8000-00805f9b34fb',RX='0000fff1-0000-1000-8000-00805f9b34fb',TX='0000fff2-0000-1000-8000-00805f9b34fb';
 let dev,txc,buf=[],poll;
+function L(t){const l=$('log');l.textContent+=t+'\n';l.scrollTop=l.scrollHeight}
 
 if(!navigator.bluetooth){$('warn').style.display='block'}
 
 function frame(cmd){const b=[0xA5,0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
-async function send(cmd){try{await(txc.writeValueWithoutResponse?txc.writeValueWithoutResponse(frame(cmd)):txc.writeValue(frame(cmd)))}catch(e){}}
+async function send(cmd){const f=frame(cmd);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
+  try{await txc.writeValueWithResponse(f)}catch(e1){try{await txc.writeValueWithoutResponse(f)}catch(e2){L('write err: '+(e2.message||e2))}}}
 
 function parse(f){
   const c=f[2],d=f.slice(4,12);
@@ -59,7 +61,7 @@ function parse(f){
   if(c===0x93){S.remAh=((d[4]<<24)|(d[5]<<16)|(d[6]<<8)|d[7])/1000;}
 }
 function onData(e){
-  const v=new Uint8Array(e.target.value.buffer);buf.push(...v);
+  const dv=e.target.value;const v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);L('RX '+[...v].map(x=>x.toString(16).padStart(2,'0')).join(' '));buf.push(...v);
   while(buf.length>=13){
     const k=buf.indexOf(0xA5);if(k<0){buf=[];return}
     if(k>0)buf.splice(0,k);if(buf.length<13)return;
@@ -72,9 +74,9 @@ async function connect(){
   try{
     $('msg').textContent='Scanning…';
     dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
-    dev.addEventListener('gattserverdisconnected',()=>setConn(false));
+    L('picked: '+(dev.name||dev.id));dev.addEventListener('gattserverdisconnected',()=>{L('disconnected by device');setConn(false)});
     const srv=await dev.gatt.connect();
-    const svc=await srv.getPrimaryService(SVC);
+    L('gatt connected');const svc=await srv.getPrimaryService(SVC);L('service FFF0 found');
     const rx=await svc.getCharacteristic(RX);txc=await svc.getCharacteristic(TX);
     await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',onData);
     setConn(true);
