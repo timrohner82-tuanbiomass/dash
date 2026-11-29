@@ -45,7 +45,7 @@ const S={soc:0,shown:0,v:0,i:0,remAh:null,mos:null,conn:false};
 let unit='kmh';try{unit=localStorage.getItem('unit')||'kmh'}catch(e){}
 window.onerror=(m)=>{$('msg').textContent='Error: '+m};
 try{}catch(e){}
-const SVC=0xFFF0,RX=0xFFF1,TX=0xFFF2;
+const SVC='0000fff0-0000-1000-8000-00805f9b34fb',RX='0000fff1-0000-1000-8000-00805f9b34fb',TX='0000fff2-0000-1000-8000-00805f9b34fb';
 let dev,txc,buf=[],poll;
 
 if(!navigator.bluetooth){$('warn').style.display='block'}
