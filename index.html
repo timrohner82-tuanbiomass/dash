@@ -65,7 +65,17 @@ function mbTry(){
   }
   return true;
 }
-async function wr(ch,bytes){const f=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const m=ch.properties.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse';const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];for(const x of forms){try{await ch[m](x);return true}catch(e){}}for(const x of forms){try{await ch.writeValue(x);return true}catch(e){}}return false}
+async function wr(ch,bytes,force){const f=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const m=force||(ch.properties.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse');const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];for(const x of forms){try{await ch[m](x);return true}catch(e){}}for(const x of forms){try{await ch.writeValue(x);return true}catch(e){}}return false}
+async function sweep(){
+  const fr=['D2 03 00 00 00 3E D7 B9','D2 03 00 C9 00 03 C6 56','D2 03 00 80 00 29 96 5F','D2 03 00 A9 00 20 87 91','D2 03 00 3E 00 09 F7 A3'];
+  for(const m of ['writeValueWithResponse','writeValueWithoutResponse'])for(const h of fr){
+    if(!S.conn||mode==='mb')return;
+    L('SWEEP '+(m==='writeValueWithResponse'?'resp ':'noresp ')+h);
+    await wr(txc,new Uint8Array(h.split(' ').map(x=>parseInt(x,16))),m);
+    await new Promise(r=>setTimeout(r,700));
+  }
+  L('sweep done');
+}
 async function hilink(srv){
   try{
     let svcs=[];try{svcs=await srv.getPrimaryServices()}catch(e){L('svc list: '+(e.message||e))}
@@ -115,7 +125,7 @@ async function connect(){
     if(!rx||!txc)throw new Error('no usable notify/write characteristic');
     L('using notify '+rx.uuid+', write '+txc.uuid);
     let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid);nok=true}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
-    await hilink(srv);setConn(true);rxCount=0;txN=0;setTimeout(()=>{if(!rxCount)L('NO REPLY after 6s: the BMS is not answering. Make sure it is awake (charger or load on) and the Daly phone app is closed.')},6000);
+    await hilink(srv);setConn(true);rxCount=0;txN=0;setTimeout(sweep,3000);setTimeout(()=>{if(!rxCount)L('NO REPLY after 6s: the BMS is not answering. Make sure it is awake (charger or load on) and the Daly phone app is closed.')},6000);
     let n=0;const tick=async()=>{const k=mode==='mb'?2:n++%3,ad=[0x40,0x80,'mb'][k];await send(0x90,ad);if(k<2)setTimeout(()=>send(0x93,ad),150)};
     tick();poll=setInterval(tick,1000);
   }catch(e){$('msg').textContent=e.message||String(e);setConn(false)}
