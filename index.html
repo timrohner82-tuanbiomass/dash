@@ -53,7 +53,8 @@ if(!navigator.bluetooth){$('warn').style.display='block'}
 
 function frame(cmd){const b=[0xA5,0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
 async function send(cmd){const f=frame(cmd);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
-  try{await txc.writeValueWithResponse(f)}catch(e1){try{await txc.writeValueWithoutResponse(f)}catch(e2){L('write err: '+(e2.message||e2))}}}
+  const p=txc.properties;const tryW=async m=>{if(txc[m])await txc[m](f);else throw new Error(m+' missing')};
+  try{await tryW(p.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse')}catch(e1){try{await txc.writeValue(f)}catch(e2){L('write err: '+e1.name+' '+(e1.message||'')+' / '+e2.name+' '+(e2.message||''))}}}
 
 function parse(f){
   const c=f[2],d=f.slice(4,12);
@@ -77,7 +78,13 @@ async function connect(){
     L('picked: '+(dev.name||dev.id));dev.addEventListener('gattserverdisconnected',()=>{L('disconnected by device');setConn(false)});
     const srv=await dev.gatt.connect();
     L('gatt connected');const svc=await srv.getPrimaryService(SVC);L('service FFF0 found');
-    const rx=await svc.getCharacteristic(RX);txc=await svc.getCharacteristic(TX);
+    const chs=await svc.getCharacteristics();let rx=null;txc=null;
+    const wr=c=>c.properties.write||c.properties.writeWithoutResponse,nt=c=>c.properties.notify||c.properties.indicate;
+    for(const c of chs){const p=c.properties;L(c.uuid.slice(4,8)+': '+['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]).join(','))}
+    rx=chs.find(c=>c.uuid.includes('fff1')&&nt(c))||chs.find(nt);
+    txc=chs.find(c=>c.uuid.includes('fff2')&&wr(c))||chs.find(wr);
+    if(!rx||!txc)throw new Error('no usable notify/write characteristic');
+    L('using notify '+rx.uuid.slice(4,8)+', write '+txc.uuid.slice(4,8));
     await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',onData);
     setConn(true);
     const tick=async()=>{await send(0x90);setTimeout(()=>send(0x93),150)};
