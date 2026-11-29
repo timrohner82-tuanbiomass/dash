@@ -42,7 +42,8 @@ canvas{width:100%;display:block}
 <script>
 const $=id=>document.getElementById(id);
 const S={soc:0,shown:0,v:0,i:0,remAh:null,mos:null,conn:false};
-let unit=localStorage.getItem('unit')||'kmh';
+let unit='kmh';try{unit=localStorage.getItem('unit')||'kmh'}catch(e){}
+window.onerror=(m)=>{$('msg').textContent='Error: '+m};
 try{}catch(e){}
 const SVC=0xFFF0,RX=0xFFF1,TX=0xFFF2;
 let dev,txc,buf=[],poll;
@@ -70,7 +71,7 @@ function onData(e){
 async function connect(){
   try{
     $('msg').textContent='Scanning…';
-    dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
     dev.addEventListener('gattserverdisconnected',()=>setConn(false));
     const srv=await dev.gatt.connect();
     const svc=await srv.getPrimaryService(SVC);
