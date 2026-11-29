@@ -37,7 +37,7 @@ canvas{width:100%;display:block}
 <div class="card"><small>Power</small><b id="pwr">--</b></div>
 </div>
 <div class="card speed" style="margin-top:8px"><b id="spd">0</b> <span id="unit" onclick="toggleUnit()">km/h ⇄</span><br><small style="color:var(--mut)" id="gps">GPS starting…</small></div>
-<div id="msg"></div><pre id="log" style="font-size:11px;color:var(--mut);white-space:pre-wrap;max-height:180px;overflow:auto;margin:6px 0"></pre>
+<div id="msg"></div><pre id="log" style="font-size:13px;color:var(--mut);white-space:pre-wrap;max-height:260px;overflow:auto;margin:6px 0"></pre>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -46,13 +46,42 @@ let unit='kmh';try{unit=localStorage.getItem('unit')||'kmh'}catch(e){}
 window.onerror=(m)=>{$('msg').textContent='Error: '+m};
 try{}catch(e){}
 const SVC='0000fff0-0000-1000-8000-00805f9b34fb',RX='0000fff1-0000-1000-8000-00805f9b34fb',TX='0000fff2-0000-1000-8000-00805f9b34fb';
-let dev,txc,buf=[],poll;
+let dev,txc,buf=[],poll,rxCount=0,txN=0,mode=null;
+function crc16(a){let c=0xFFFF;for(const b of a){c^=b;for(let i=0;i<8;i++)c=c&1?(c>>1)^0xA001:c>>1}return c}
+function mbTry(){
+  if(buf[0]!==0xD2)return false;
+  if(buf.length<3)return true;
+  if(buf[1]!==3){buf=[];return true}
+  const n=3+buf[2]+2;if(buf.length<n)return true;
+  const f=buf.splice(0,n),c=crc16(f.slice(0,n-2));
+  if((c&255)!==f[n-2]||(c>>8)!==f[n-1]){L('CRC bad');return true}
+  if(f[2]===0x7C){
+    const w=r=>(f[3+2*r]<<8)|f[4+2*r];
+    const st=w(47);let I=(w(41)-30000)/10;
+    if(st===2)I=-Math.abs(I);else if(st===1)I=Math.abs(I);
+    S.v=w(40)/10;S.i=I;S.soc=w(42)/10;S.remAh=w(48)/10;
+    if(mode!=='mb'){mode='mb';L('Modbus data OK')}
+    update();
+  }
+  return true;
+}
+async function wr(ch,bytes){const f=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const m=ch.properties.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse';const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];for(const x of forms){try{await ch[m](x);return true}catch(e){}}for(const x of forms){try{await ch.writeValue(x);return true}catch(e){}}return false}
+async function hilink(srv){
+  try{
+    let svcs=[];try{svcs=await srv.getPrimaryServices()}catch(e){L('svc list: '+(e.message||e))}
+    let done=false;
+    for(const s of svcs){L('svc '+s.uuid.slice(0,8));
+      let cs=[];try{cs=await s.getCharacteristics()}catch(e){continue}
+      for(const c of cs){if(c.uuid.startsWith('02f00000')&&c.uuid.endsWith('ff05')){const ok=await wr(c,[0x48,0x69,0x4C,0x69,0x6E,0x6B]);L('HiLink handshake '+(ok?'sent':'failed'));done=true}}}
+    if(!done)L('no HiLink characteristic found (ok on some modules)');
+  }catch(e){L('hilink: '+(e.message||e))}
+}
 function L(t){const l=$('log');l.textContent+=t+'\n';l.scrollTop=l.scrollHeight}
 
 if(!navigator.bluetooth){$('warn').style.display='block'}
 
-function frame(cmd,ad){const b=[0xA5,ad||0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
-async function send(cmd,ad){const f=frame(cmd,ad);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
+function frame(cmd,ad){if(ad==='mb')return new Uint8Array([0xD2,3,0,0,0,0x3E,0xD7,0xB9]);const b=[0xA5,ad||0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
+async function send(cmd,ad){const f=frame(cmd,ad);if(txN++<6)L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
   const p=txc.properties;const m=p.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse';const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];
   let ok=false,er='';for(const x of forms){try{await txc[m](x);ok=true;break}catch(e){er=e.name+' '+(e.message||e)}}if(!ok){for(const x of forms){try{await txc.writeValue(x);ok=true;break}catch(e){er+=' | '+e.name}}}if(!ok)L('write err: '+er)}
 
@@ -62,7 +91,7 @@ function parse(f){
   if(c===0x93){S.remAh=((d[4]<<24)|(d[5]<<16)|(d[6]<<8)|d[7])/1000;}
 }
 function onData(e){
-  const dv=e.target.value;const v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);L('RX '+[...v].map(x=>x.toString(16).padStart(2,'0')).join(' '));buf.push(...v);
+  const dv=e.target.value;const v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);rxCount++;L('RX '+[...v].map(x=>x.toString(16).padStart(2,'0')).join(' '));buf.push(...v);if(mbTry())return;
   while(buf.length>=13){
     const k=buf.indexOf(0xA5);if(k<0){buf=[];return}
     if(k>0)buf.splice(0,k);if(buf.length<13)return;
@@ -74,7 +103,7 @@ function onData(e){
 async function connect(){
   try{
     $('msg').textContent='Scanning…';
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC]});
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SVC,'02f00000-0000-0000-0000-00000000fe00']});
     L('picked: '+(dev.name||dev.id));dev.addEventListener('gattserverdisconnected',()=>{L('disconnected by device');setConn(false)});
     const srv=await dev.gatt.connect();
     L('gatt connected');const svc=await srv.getPrimaryService(SVC);L('service FFF0 found');
@@ -86,8 +115,8 @@ async function connect(){
     if(!rx||!txc)throw new Error('no usable notify/write characteristic');
     L('using notify '+rx.uuid.slice(4,8)+', write '+txc.uuid.slice(4,8));
     let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid.slice(4,8));nok=true}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
-    setConn(true);
-    let n=0;const tick=async()=>{const ad=(n++%2)?0x80:0x40;await send(0x90,ad);setTimeout(()=>send(0x93,ad),150)};
+    await hilink(srv);setConn(true);rxCount=0;txN=0;setTimeout(()=>{if(!rxCount)L('NO REPLY after 6s: the BMS is not answering. Make sure it is awake (charger or load on) and the Daly phone app is closed.')},6000);
+    let n=0;const tick=async()=>{const k=mode==='mb'?2:n++%3,ad=[0x40,0x80,'mb'][k];await send(0x90,ad);if(k<2)setTimeout(()=>send(0x93,ad),150)};
     tick();poll=setInterval(tick,1000);
   }catch(e){$('msg').textContent=e.message||String(e);setConn(false)}
 }
