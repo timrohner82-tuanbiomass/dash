@@ -109,12 +109,12 @@ async function connect(){
     L('gatt connected');const svc=await srv.getPrimaryService(SVC);L('service FFF0 found');
     const chs=await svc.getCharacteristics();let rx=null;txc=null;
     const wr=c=>c.properties.write||c.properties.writeWithoutResponse,nt=c=>c.properties.notify||c.properties.indicate;
-    for(const c of chs){const p=c.properties;L(c.uuid.slice(4,8)+': '+['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]).join(','))}
-    rx=chs.find(c=>c.uuid.includes('fff1')&&nt(c))||chs.find(nt);
-    txc=chs.find(c=>c.uuid.includes('fff2')&&wr(c))||chs.find(wr);
+    for(const c of chs){const p=c.properties;L(c.uuid.toLowerCase()+': '+['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]).join(','))}
+    rx=chs.find(c=>c.uuid.toLowerCase().includes('fff1')&&nt(c))||chs.find(nt);
+    txc=chs.find(c=>c.uuid.toLowerCase().includes('fff2')&&wr(c))||chs.find(wr);
     if(!rx||!txc)throw new Error('no usable notify/write characteristic');
-    L('using notify '+rx.uuid.slice(4,8)+', write '+txc.uuid.slice(4,8));
-    let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid.slice(4,8));nok=true}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
+    L('using notify '+rx.uuid+', write '+txc.uuid);
+    let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid);nok=true}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
     await hilink(srv);setConn(true);rxCount=0;txN=0;setTimeout(()=>{if(!rxCount)L('NO REPLY after 6s: the BMS is not answering. Make sure it is awake (charger or load on) and the Daly phone app is closed.')},6000);
     let n=0;const tick=async()=>{const k=mode==='mb'?2:n++%3,ad=[0x40,0x80,'mb'][k];await send(0x90,ad);if(k<2)setTimeout(()=>send(0x93,ad),150)};
     tick();poll=setInterval(tick,1000);
