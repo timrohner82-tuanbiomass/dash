@@ -51,8 +51,8 @@ function L(t){const l=$('log');l.textContent+=t+'\n';l.scrollTop=l.scrollHeight}
 
 if(!navigator.bluetooth){$('warn').style.display='block'}
 
-function frame(cmd){const b=[0xA5,0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
-async function send(cmd){const f=frame(cmd);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
+function frame(cmd,ad){const b=[0xA5,ad||0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
+async function send(cmd,ad){const f=frame(cmd,ad);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
   const p=txc.properties;const m=p.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse';const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];
   let ok=false,er='';for(const x of forms){try{await txc[m](x);ok=true;break}catch(e){er=e.name+' '+(e.message||e)}}if(!ok){for(const x of forms){try{await txc.writeValue(x);ok=true;break}catch(e){er+=' | '+e.name}}}if(!ok)L('write err: '+er)}
 
@@ -85,9 +85,9 @@ async function connect(){
     txc=chs.find(c=>c.uuid.includes('fff2')&&wr(c))||chs.find(wr);
     if(!rx||!txc)throw new Error('no usable notify/write characteristic');
     L('using notify '+rx.uuid.slice(4,8)+', write '+txc.uuid.slice(4,8));
-    let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid.slice(4,8));nok=true;break}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
+    let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid.slice(4,8));nok=true}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
     setConn(true);
-    const tick=async()=>{await send(0x90);setTimeout(()=>send(0x93),150)};
+    let n=0;const tick=async()=>{const ad=(n++%2)?0x80:0x40;await send(0x90,ad);setTimeout(()=>send(0x93,ad),150)};
     tick();poll=setInterval(tick,1000);
   }catch(e){$('msg').textContent=e.message||String(e);setConn(false)}
 }
