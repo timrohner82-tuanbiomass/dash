@@ -53,8 +53,8 @@ if(!navigator.bluetooth){$('warn').style.display='block'}
 
 function frame(cmd){const b=[0xA5,0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
 async function send(cmd){const f=frame(cmd);L('TX '+[...f].map(x=>x.toString(16).padStart(2,'0')).join(' '));
-  const p=txc.properties;const tryW=async m=>{if(txc[m])await txc[m](f);else throw new Error(m+' missing')};
-  try{await tryW(p.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse')}catch(e1){try{await txc.writeValue(f)}catch(e2){L('write err: '+e1.name+' '+(e1.message||'')+' / '+e2.name+' '+(e2.message||''))}}}
+  const p=txc.properties;const m=p.writeWithoutResponse?'writeValueWithoutResponse':'writeValueWithResponse';const forms=[f.buffer.slice(0),new DataView(f.buffer.slice(0)),f];
+  let ok=false,er='';for(const x of forms){try{await txc[m](x);ok=true;break}catch(e){er=e.name+' '+(e.message||e)}}if(!ok){for(const x of forms){try{await txc.writeValue(x);ok=true;break}catch(e){er+=' | '+e.name}}}if(!ok)L('write err: '+er)}
 
 function parse(f){
   const c=f[2],d=f.slice(4,12);
@@ -85,7 +85,7 @@ async function connect(){
     txc=chs.find(c=>c.uuid.includes('fff2')&&wr(c))||chs.find(wr);
     if(!rx||!txc)throw new Error('no usable notify/write characteristic');
     L('using notify '+rx.uuid.slice(4,8)+', write '+txc.uuid.slice(4,8));
-    await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',onData);
+    let nok=false;for(const c of [rx,...chs.filter(c=>nt(c)&&c!==rx)]){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onData);L('notify on '+c.uuid.slice(4,8));nok=true;break}catch(e){L('notify '+c.uuid.slice(4,8)+' failed: '+(e.message||e))}}if(!nok)throw new Error('could not start notifications');
     setConn(true);
     const tick=async()=>{await send(0x90);setTimeout(()=>send(0x93),150)};
     tick();poll=setInterval(tick,1000);
