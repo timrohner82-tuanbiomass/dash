@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Daly Dash</title>
+<style>
+:root{--bg:#0b0f14;--fg:#e8eef5;--mut:#7d8a99;--card:#151b23;--ok:#2ecc71;--warn:#f5a623;--bad:#ff4d4d;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#eef2f6;--fg:#10161d;--mut:#5d6b7a;--card:#fff}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+body{padding:12px;max-width:480px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--bad);margin-right:6px}
+.dot.on{background:var(--ok)}
+button{background:var(--card);color:var(--fg);border:1px solid #2a3440;border-radius:12px;padding:10px 16px;font-size:16px}
+button.pri{background:#1f7aff;border-color:#1f7aff;color:#fff;font-weight:600}
+#warn{background:#3a2a10;color:#ffd48a;border-radius:12px;padding:10px;font-size:14px;margin-bottom:8px;display:none}
+canvas{width:100%;display:block}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.card{background:var(--card);border-radius:14px;padding:10px 12px}
+.card small{color:var(--mut);font-size:12px;display:block}
+.card b{font-size:26px;font-variant-numeric:tabular-nums}
+.speed{text-align:center;margin-top:8px}
+.speed b{font-size:72px;line-height:1}
+.speed span{color:var(--mut);font-size:18px}
+#msg{color:var(--mut);font-size:12px;text-align:center;margin-top:8px;min-height:16px}
+</style></head><body>
+<div class="top"><div><span class="dot" id="dot"></span><span id="st">Disconnected</span></div>
+<button class="pri" id="btn">Connect BMS</button></div>
+<div id="warn">Safari on iPhone can't do Web Bluetooth. Open this page in the free <b>Bluefy</b> browser (App Store). GPS speed still works here.</div>
+<canvas id="cv" width="600" height="520"></canvas>
+<div class="grid">
+<div class="card"><small>Time left</small><b id="tl">--</b></div>
+<div class="card"><small id="cl">Current</small><b id="cur">--</b></div>
+<div class="card"><small>Voltage</small><b id="vol">--</b></div>
+<div class="card"><small>Power</small><b id="pwr">--</b></div>
+</div>
+<div class="card speed" style="margin-top:8px"><b id="spd">0</b> <span id="unit" onclick="toggleUnit()">km/h ⇄</span><br><small style="color:var(--mut)" id="gps">GPS starting…</small></div>
+<div id="msg"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const S={soc:0,shown:0,v:0,i:0,remAh:null,mos:null,conn:false};
+let unit=localStorage.getItem('unit')||'kmh';
+try{}catch(e){}
+const SVC=0xFFF0,RX=0xFFF1,TX=0xFFF2;
+let dev,txc,buf=[],poll;
+
+if(!navigator.bluetooth){$('warn').style.display='block'}
+
+function frame(cmd){const b=[0xA5,0x40,cmd,0x08,0,0,0,0,0,0,0,0];b.push(b.reduce((a,c)=>a+c,0)&255);return new Uint8Array(b)}
+async function send(cmd){try{await(txc.writeValueWithoutResponse?txc.writeValueWithoutResponse(frame(cmd)):txc.writeValue(frame(cmd)))}catch(e){}}
+
+function parse(f){
+  const c=f[2],d=f.slice(4,12);
+  if(c===0x90){S.v=((d[0]<<8)|d[1])/10;S.i=(((d[4]<<8)|d[5])-30000)/10;S.soc=((d[6]<<8)|d[7])/10;}
+  if(c===0x93){S.remAh=((d[4]<<24)|(d[5]<<16)|(d[6]<<8)|d[7])/1000;}
+}
+function onData(e){
+  const v=new Uint8Array(e.target.value.buffer);buf.push(...v);
+  while(buf.length>=13){
+    const k=buf.indexOf(0xA5);if(k<0){buf=[];return}
+    if(k>0)buf.splice(0,k);if(buf.length<13)return;
+    const f=buf.splice(0,13);
+    if((f.slice(0,12).reduce((a,c)=>a+c,0)&255)===f[12])parse(f);
+  }
+  update();
+}
+async function connect(){
+  try{
+    $('msg').textContent='Scanning…';
+    dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
+    dev.addEventListener('gattserverdisconnected',()=>setConn(false));
+    const srv=await dev.gatt.connect();
+    const svc=await srv.getPrimaryService(SVC);
+    const rx=await svc.getCharacteristic(RX);txc=await svc.getCharacteristic(TX);
+    await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',onData);
+    setConn(true);
+    const tick=async()=>{await send(0x90);setTimeout(()=>send(0x93),150)};
+    tick();poll=setInterval(tick,1000);
+  }catch(e){$('msg').textContent=e.message||String(e);setConn(false)}
+}
+function setConn(on){
+  S.conn=on;$('dot').className='dot'+(on?' on':'');$('st').textContent=on?(dev.name||'Connected'):'Disconnected';
+  $('btn').textContent=on?'Disconnect':'Connect BMS';if(on)$('msg').textContent='';
+  if(!on){clearInterval(poll);buf=[]}
+}
+$('btn').onclick=()=>{S.conn?dev.gatt.disconnect():connect()};
+
+function fmtT(h){if(!isFinite(h)||h<=0)return'--';if(h>99)return'99h+';const m=Math.round(h*60);return m>=60?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':m+' min'}
+function update(){
+  const I=S.i;$('cur').textContent=I.toFixed(1)+' A';$('cl').textContent=I>0.3?'Charging':I<-0.3?'Discharging':'Current';
+  $('vol').textContent=S.v.toFixed(1)+' V';$('pwr').textContent=Math.round(S.v*I)+' W';
+  let t=NaN,lab='Time left';
+  if(S.remAh!=null&&S.soc>0&&Math.abs(I)>0.3){
+    if(I<0)t=S.remAh/-I;
+    else{const full=S.remAh/(S.soc/100);t=(full-S.remAh)/I;lab='To full'}
+  }
+  $('tl').textContent=fmtT(t);$('tl').previousElementSibling.textContent=lab;
+}
+
+/* Battery animation */
+const cv=$('cv'),g=cv.getContext('2d');let ph=0;
+function rr(x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function draw(){
+  S.shown+=(S.soc-S.shown)*0.05;ph+=0.05;
+  const W=cv.width,H=cv.height,x=60,y=50,w=W-120,h=H-80,lvl=Math.max(0,Math.min(100,S.shown))/100;
+  const col=S.shown>40?'#2ecc71':S.shown>15?'#f5a623':'#ff4d4d';
+  g.clearRect(0,0,W,H);
+  const cs=getComputedStyle(document.documentElement);
+  g.fillStyle=cs.getPropertyValue('--card');rr(x,y,w,h,36);g.fill();
+  g.fillStyle='#3a4655';rr(W/2-60,16,120,34,10);g.fill();
+  g.save();rr(x,y,w,h,36);g.clip();
+  const top=y+h*(1-lvl);
+  for(const [a,o,al] of [[14,0,0.45],[10,2,0.9]]){
+    g.beginPath();g.moveTo(x,y+h);
+    for(let px=0;px<=w;px+=6){g.lineTo(x+px,top+Math.sin(px/55+ph*(o?1:-0.8)+o)*a*(lvl>0.98?0.2:1))}
+    g.lineTo(x+w,y+h);g.closePath();g.globalAlpha=al;g.fillStyle=col;g.fill();
+  }
+  g.globalAlpha=1;
+  // bubbles
+  for(let b=0;b<6;b++){const bx=x+((b*97+ph*20*(b%2+1))%w),by=y+h-((ph*40*(b+1)+b*80)%(h*lvl+1));
+    g.fillStyle='rgba(255,255,255,.18)';g.beginPath();g.arc(bx,by,4+b%3*2,0,7);g.fill()}
+  g.restore();
+  g.lineWidth=6;g.strokeStyle='#3a4655';rr(x,y,w,h,36);g.stroke();
+  g.fillStyle='#fff';g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=12;g.textAlign='center';
+  g.font='700 130px -apple-system,system-ui,sans-serif';g.fillText(S.shown.toFixed(0)+'%',W/2,y+h/2+30);
+  g.shadowBlur=0;
+  if(S.i>0.3){g.font='46px sans-serif';g.fillText('⚡ charging',W/2,y+h/2+95)}
+  requestAnimationFrame(draw);
+}
+draw();
+
+/* GPS speed */
+function toggleUnit(){unit=unit==='kmh'?'mph':'kmh';try{localStorage.setItem('unit',unit)}catch(e){}$('unit').textContent=(unit==='kmh'?'km/h':'mph')+' ⇄'}
+$('unit').textContent=(unit==='kmh'?'km/h':'mph')+' ⇄';
+let sp=0;
+if(navigator.geolocation){
+  navigator.geolocation.watchPosition(p=>{
+    const ms=p.coords.speed;
+    if(ms!=null&&!isNaN(ms)){sp=ms*(unit==='kmh'?3.6:2.23694);$('spd').textContent=sp<1?'0':sp.toFixed(0);$('gps').textContent='GPS ±'+Math.round(p.coords.accuracy)+' m'}
+    else $('gps').textContent='GPS locked, waiting for speed…';
+  },e=>{$('gps').textContent='GPS: '+e.message},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+}else $('gps').textContent='GPS not available';
+if('wakeLock' in navigator){const wl=()=>navigator.wakeLock.request('screen').catch(()=>{});wl();document.addEventListener('visibilitychange',()=>{if(!document.hidden)wl()})}
+</script></body></html>
